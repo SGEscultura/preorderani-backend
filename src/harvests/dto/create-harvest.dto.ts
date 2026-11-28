@@ -12,17 +12,34 @@ import {
 } from 'class-validator';
 
 export class CreateHarvestDto {
-  @ApiProperty({ example: 1 })
+  @ApiPropertyOptional({
+    example: 1,
+    description: 'Existing crop ID (provide either crop_id or custom_crop_name)',
+  })
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
-  crop_id: number;
+  crop_id?: number;
+
+  @ApiPropertyOptional({
+    example: 'Pineapple',
+    description: 'Custom crop name if not in the dropdown list',
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  custom_crop_name?: string;
 
   @ApiProperty({ example: 1 })
   @Type(() => Number)
   @IsInt()
   unit_id: number;
 
-  @ApiPropertyOptional({ example: 1, description: 'Defaults to first/available status if omitted' })
+  @ApiPropertyOptional({
+    example: 1,
+    description: 'Defaults to first/available status if omitted',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -54,4 +71,12 @@ export class CreateHarvestDto {
   @IsOptional()
   @IsString()
   harvest_description?: string;
+
+  @ApiPropertyOptional({
+    example: 'https://example.com/images/pineapple.jpg',
+    description: 'Image URL or base64 image string for the harvest',
+  })
+  @IsOptional()
+  @IsString()
+  harvest_image_url?: string;
 }

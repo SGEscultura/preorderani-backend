@@ -27,6 +27,8 @@ export class HarvestsService {
         user_name: true,
         user_location: true,
         user_phone: true,
+        farming_experience: true,
+        about_farm: true,
       },
     },
     crop: true,
@@ -34,18 +36,72 @@ export class HarvestsService {
     harvest_status: true,
   };
 
-  async create(farmerId: number, dto: CreateHarvestDto) {
-    const [crop, unit] = await Promise.all([
-      this.prisma.crops.findUnique({ where: { crop_id: dto.crop_id } }),
-      this.prisma.units.findUnique({ where: { unit_id: dto.unit_id } }),
-    ]);
-
-    if (!crop) {
-      throw new BadRequestException('Invalid crop_id');
+  private async resolveCropId(
+    cropId?: number,
+    customCropName?: string,
+    unitId?: number,
+  ): Promise<number> {
+    if (cropId !== undefined) {
+      const crop = await this.prisma.crops.findUnique({
+        where: { crop_id: cropId },
+      });
+      if (!crop) {
+        throw new BadRequestException('Invalid crop_id');
+      }
+      return crop.crop_id;
     }
+
+    if (customCropName && customCropName.trim()) {
+      const normalized =
+        customCropName.trim().charAt(0).toUpperCase() +
+        customCropName.trim().slice(1);
+
+      const existing = await this.prisma.crops.findFirst({
+        where: {
+          crop_name: {
+            equals: normalized,
+            mode: 'insensitive',
+          },
+        },
+      });
+
+      if (existing) {
+        return existing.crop_id;
+      }
+
+      if (!unitId) {
+        throw new BadRequestException(
+          'unit_id is required when creating a custom crop',
+        );
+      }
+
+      const created = await this.prisma.crops.create({
+        data: {
+          crop_name: normalized,
+          default_unit_id: unitId,
+        },
+      });
+      return created.crop_id;
+    }
+
+    throw new BadRequestException(
+      'Either crop_id or custom_crop_name must be provided',
+    );
+  }
+
+  async create(farmerId: number, dto: CreateHarvestDto) {
+    const unit = await this.prisma.units.findUnique({
+      where: { unit_id: dto.unit_id },
+    });
     if (!unit) {
       throw new BadRequestException('Invalid unit_id');
     }
+
+    const resolvedCropId = await this.resolveCropId(
+      dto.crop_id,
+      dto.custom_crop_name,
+      dto.unit_id,
+    );
 
     let statusId = dto.harvest_status_id;
     if (statusId !== undefined) {
@@ -68,7 +124,7 @@ export class HarvestsService {
     return this.prisma.harvests.create({
       data: {
         farmer_id: farmerId,
-        crop_id: dto.crop_id,
+        crop_id: resolvedCropId,
         unit_id: dto.unit_id,
         harvest_status_id: statusId,
         harvest_quantity: dto.harvest_quantity,
@@ -76,6 +132,7 @@ export class HarvestsService {
         harvest_date: new Date(dto.harvest_date),
         harvest_location: dto.harvest_location.trim(),
         harvest_description: dto.harvest_description?.trim(),
+        harvest_image_url: dto.harvest_image_url?.trim(),
       },
       include: this.harvestInclude,
     });
@@ -108,15 +165,6 @@ export class HarvestsService {
       throw new ForbiddenException('You can only update your own harvests');
     }
 
-    if (dto.crop_id !== undefined) {
-      const crop = await this.prisma.crops.findUnique({
-        where: { crop_id: dto.crop_id },
-      });
-      if (!crop) {
-        throw new BadRequestException('Invalid crop_id');
-      }
-    }
-
     if (dto.unit_id !== undefined) {
       const unit = await this.prisma.units.findUnique({
         where: { unit_id: dto.unit_id },
@@ -124,6 +172,15 @@ export class HarvestsService {
       if (!unit) {
         throw new BadRequestException('Invalid unit_id');
       }
+    }
+
+    let resolvedCropId: number | undefined;
+    if (dto.crop_id !== undefined || dto.custom_crop_name !== undefined) {
+      resolvedCropId = await this.resolveCropId(
+        dto.crop_id,
+        dto.custom_crop_name,
+        dto.unit_id ?? harvest.unit_id,
+      );
     }
 
     if (dto.harvest_status_id !== undefined) {
@@ -138,7 +195,7 @@ export class HarvestsService {
     return this.prisma.harvests.update({
       where: { harvest_id: harvestId },
       data: {
-        ...(dto.crop_id !== undefined && { crop_id: dto.crop_id }),
+        ...(resolvedCropId !== undefined && { crop_id: resolvedCropId }),
         ...(dto.unit_id !== undefined && { unit_id: dto.unit_id }),
         ...(dto.harvest_status_id !== undefined && {
           harvest_status_id: dto.harvest_status_id,
@@ -157,6 +214,9 @@ export class HarvestsService {
         }),
         ...(dto.harvest_description !== undefined && {
           harvest_description: dto.harvest_description.trim(),
+        }),
+        ...(dto.harvest_image_url !== undefined && {
+          harvest_image_url: dto.harvest_image_url.trim(),
         }),
       },
       include: this.harvestInclude,

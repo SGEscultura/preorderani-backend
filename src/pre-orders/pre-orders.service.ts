@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -24,6 +25,13 @@ export class PreOrdersService {
       },
     },
     pre_order_status: true,
+    payment: {
+      include: {
+        invoice: true,
+        payment_status: true,
+        payment_method: true,
+      },
+    },
     harvest: {
       include: {
         crop: true,
@@ -48,6 +56,29 @@ export class PreOrdersService {
 
     if (!harvest) {
       throw new BadRequestException('Invalid harvest_id');
+    }
+
+    if (harvest.farmer_id === consumerId) {
+      throw new BadRequestException('You cannot pre-order your own harvest');
+    }
+
+    // Prevent duplicate active pre-order by the same consumer on the same harvest
+    const existingActiveOrder = await this.prisma.pre_orders.findFirst({
+      where: {
+        harvest_id: dto.harvest_id,
+        consumer_id: consumerId,
+        pre_order_status: {
+          pre_order_status_name: {
+            in: ['PENDING', 'CONFIRMED', 'Pending', 'Confirmed'],
+          },
+        },
+      },
+    });
+
+    if (existingActiveOrder) {
+      throw new ConflictException(
+        `You already have an active pre-order (#${existingActiveOrder.pre_order_id}) for this harvest`,
+      );
     }
 
     if (Number(dto.pre_order_quantity) > Number(harvest.harvest_quantity)) {

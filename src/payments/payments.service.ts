@@ -71,6 +71,7 @@ export class PaymentsService {
       include: {
         harvest: true,
         payment: true,
+        pre_order_status: true,
       },
     });
 
@@ -81,6 +82,15 @@ export class PaymentsService {
     if (preOrder.consumer_id !== consumerId) {
       throw new ForbiddenException(
         'You can only submit payment for your own pre-orders',
+      );
+    }
+
+    if (
+      preOrder.pre_order_status.pre_order_status_name.toUpperCase() !==
+      'CONFIRMED'
+    ) {
+      throw new BadRequestException(
+        'Pre-order must be confirmed by the farmer before submitting a downpayment',
       );
     }
 
@@ -114,9 +124,11 @@ export class PaymentsService {
       }
     }
 
-    const computedAmount =
+    const totalAmount =
       Number(preOrder.pre_order_quantity) *
       Number(preOrder.harvest.harvest_price_per_unit);
+    const downpaymentAmount = Number((totalAmount * 0.5).toFixed(2));
+    const remainingBalance = Number((totalAmount - downpaymentAmount).toFixed(2));
 
     const isPaid =
       statusRecord.payment_status_name.toUpperCase() === 'PAID';
@@ -127,16 +139,21 @@ export class PaymentsService {
           pre_order_id: dto.pre_order_id,
           payment_method_id: dto.payment_method_id,
           payment_status_id: statusRecord.payment_status_id,
-          payment_amount: computedAmount.toFixed(2),
+          payment_amount: downpaymentAmount.toFixed(2),
           payment_reference: dto.payment_reference?.trim(),
           paid_at: isPaid ? new Date() : null,
         },
       });
 
+      const invoiceNumber = this.generateInvoiceNumber(payment.payment_id);
+
       await tx.invoices.create({
         data: {
           payment_id: payment.payment_id,
-          invoice_number: this.generateInvoiceNumber(payment.payment_id),
+          invoice_number: invoiceNumber,
+          total_amount: totalAmount.toFixed(2),
+          downpayment_due: downpaymentAmount.toFixed(2),
+          remaining_balance: remainingBalance.toFixed(2),
         },
       });
 
@@ -148,14 +165,22 @@ export class PaymentsService {
           changed_by: consumerId,
           log_note:
             dto.log_note?.trim() ||
-            `Payment created (${statusRecord.payment_status_name})`,
+            `50% downpayment created (${statusRecord.payment_status_name}). Remaining balance due at pickup: ${remainingBalance.toFixed(2)}`,
         },
       });
 
-      return tx.payments.findUnique({
+      const fullPayment = await tx.payments.findUnique({
         where: { payment_id: payment.payment_id },
         include: this.paymentInclude,
       });
+
+      return {
+        ...fullPayment,
+        invoice_number: invoiceNumber,
+        amount: fullPayment?.payment_amount,
+        total_amount: totalAmount.toFixed(2),
+        remaining_balance: remainingBalance.toFixed(2),
+      };
     });
   }
 

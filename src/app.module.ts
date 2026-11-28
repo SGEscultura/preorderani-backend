@@ -8,6 +8,8 @@ import { HarvestsModule } from './harvests/harvests.module';
 import { PreOrdersModule } from './pre-orders/pre-orders.module';
 import { PaymentsModule } from './payments/payments.module';
 import { LookupsModule } from './lookups/lookups.module';
+import { UsersModule } from './users/users.module';
+import { ReviewsModule } from './reviews/reviews.module';
 
 @Module({
   imports: [
@@ -18,6 +20,8 @@ import { LookupsModule } from './lookups/lookups.module';
     PreOrdersModule,
     PaymentsModule,
     LookupsModule,
+    UsersModule,
+    ReviewsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

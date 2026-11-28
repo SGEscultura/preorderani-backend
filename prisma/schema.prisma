@@ -61,18 +61,22 @@ model payment_statuses {
 // ---------- main tables ----------
 
 model users {
-  user_id       Int            @id @default(autoincrement())
-  role_id       Int
-  user_name     String         @db.VarChar(150)
-  user_email    String         @unique @db.VarChar(150)
-  user_password String         @db.VarChar(255)
-  user_phone    String?        @db.VarChar(20)
-  user_location String?        @db.VarChar(150)
-  created_at    DateTime       @default(now()) @db.Timestamp(6)
-  role          roles          @relation(fields: [role_id], references: [role_id])
-  harvests      harvests[]     @relation("HarvestFarmer")
-  pre_orders    pre_orders[]   @relation("PreOrderConsumer")
-  payment_logs  payment_logs[] @relation("PaymentLogChangedBy")
+  user_id            Int            @id @default(autoincrement())
+  role_id            Int
+  user_name          String         @db.VarChar(150)
+  user_email         String         @unique @db.VarChar(150)
+  user_password      String         @db.VarChar(255)
+  user_phone         String?        @db.VarChar(20)
+  user_location      String?        @db.VarChar(150)
+  farming_experience String?        @db.VarChar(100)
+  about_farm         String?        @db.Text
+  created_at         DateTime       @default(now()) @db.Timestamp(6)
+  role               roles          @relation(fields: [role_id], references: [role_id])
+  harvests           harvests[]     @relation("HarvestFarmer")
+  pre_orders         pre_orders[]   @relation("PreOrderConsumer")
+  payment_logs       payment_logs[] @relation("PaymentLogChangedBy")
+  reviews_written    reviews[]      @relation("ReviewConsumer")
+  reviews_received   reviews[]      @relation("ReviewFarmer")
 }
 
 model harvests {
@@ -86,12 +90,14 @@ model harvests {
   harvest_date           DateTime         @db.Date
   harvest_location       String           @db.VarChar(150)
   harvest_description    String?          @db.Text
+  harvest_image_url      String?          @db.Text
   created_at             DateTime         @default(now()) @db.Timestamp(6)
   farmer                 users            @relation("HarvestFarmer", fields: [farmer_id], references: [user_id])
   crop                   crops            @relation(fields: [crop_id], references: [crop_id])
   unit                   units            @relation(fields: [unit_id], references: [unit_id])
   harvest_status         harvest_statuses @relation(fields: [harvest_status_id], references: [harvest_status_id])
   pre_orders             pre_orders[]
+  reviews                reviews[]
 }
 
 model pre_orders {
@@ -105,6 +111,7 @@ model pre_orders {
   consumer            users              @relation("PreOrderConsumer", fields: [consumer_id], references: [user_id])
   pre_order_status    pre_order_statuses @relation(fields: [pre_order_status_id], references: [pre_order_status_id])
   payment             payments?
+  review              reviews?
 }
 
 model payments {
@@ -124,11 +131,14 @@ model payments {
 }
 
 model invoices {
-  invoice_id     Int      @id @default(autoincrement())
-  payment_id     Int      @unique
-  invoice_number String   @unique @db.VarChar(30)
-  issued_at      DateTime @default(now()) @db.Timestamp(6)
-  payment        payments @relation(fields: [payment_id], references: [payment_id])
+  invoice_id        Int      @id @default(autoincrement())
+  payment_id        Int      @unique
+  invoice_number    String   @unique @db.VarChar(30)
+  total_amount      Decimal  @default(0) @db.Decimal(10, 2)
+  downpayment_due   Decimal  @default(0) @db.Decimal(10, 2)
+  remaining_balance Decimal  @default(0) @db.Decimal(10, 2)
+  issued_at         DateTime @default(now()) @db.Timestamp(6)
+  payment           payments @relation(fields: [payment_id], references: [payment_id])
 }
 
 model payment_logs {
@@ -143,4 +153,19 @@ model payment_logs {
   payment_method    payment_methods  @relation(fields: [payment_method_id], references: [payment_method_id])
   payment_status    payment_statuses @relation(fields: [payment_status_id], references: [payment_status_id])
   changed_by_user   users            @relation("PaymentLogChangedBy", fields: [changed_by], references: [user_id])
+}
+
+model reviews {
+  review_id    Int        @id @default(autoincrement())
+  pre_order_id Int        @unique
+  consumer_id  Int
+  farmer_id    Int
+  harvest_id   Int
+  rating       Int
+  comment      String?    @db.Text
+  created_at   DateTime   @default(now()) @db.Timestamp(6)
+  pre_order    pre_orders @relation(fields: [pre_order_id], references: [pre_order_id])
+  consumer     users      @relation("ReviewConsumer", fields: [consumer_id], references: [user_id])
+  farmer       users      @relation("ReviewFarmer", fields: [farmer_id], references: [user_id])
+  harvest      harvests   @relation(fields: [harvest_id], references: [harvest_id])
 }
