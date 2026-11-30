@@ -69,7 +69,17 @@ export class PreOrdersService {
         consumer_id: consumerId,
         pre_order_status: {
           pre_order_status_name: {
-            in: ['PENDING', 'CONFIRMED', 'Pending', 'Confirmed'],
+            notIn: [
+              'CANCELLED',
+              'Cancelled',
+              'cancelled',
+              'CANCELED',
+              'Canceled',
+              'canceled',
+              'COMPLETED',
+              'Completed',
+              'completed',
+            ],
           },
         },
       },
