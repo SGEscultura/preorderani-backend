@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { CreateCropDto } from './dto/create-crop.dto';
 
 @Injectable()
 export class LookupsService {
@@ -8,6 +9,56 @@ export class LookupsService {
   getCrops() {
     return this.prisma.crops.findMany({
       orderBy: { crop_name: 'asc' },
+    });
+  }
+
+  async createCrop(dto: CreateCropDto) {
+    const normalizedName = dto.crop_name.trim();
+
+    if (!normalizedName) {
+      throw new BadRequestException('crop_name cannot be empty');
+    }
+
+    const existing = await this.prisma.crops.findFirst({
+      where: {
+        crop_name: {
+          equals: normalizedName,
+          mode: 'insensitive',
+        },
+      },
+    });
+
+    if (existing) {
+      return existing;
+    }
+
+    let unitId = dto.default_unit_id;
+
+    if (unitId !== undefined) {
+      const unit = await this.prisma.units.findUnique({
+        where: { unit_id: unitId },
+      });
+
+      if (!unit) {
+        throw new BadRequestException('Invalid default_unit_id');
+      }
+    } else {
+      const fallbackUnit = await this.prisma.units.findFirst({
+        orderBy: { unit_id: 'asc' },
+      });
+
+      if (!fallbackUnit) {
+        throw new BadRequestException('No units configured');
+      }
+
+      unitId = fallbackUnit.unit_id;
+    }
+
+    return this.prisma.crops.create({
+      data: {
+        crop_name: normalizedName,
+        default_unit_id: unitId,
+      },
     });
   }
 

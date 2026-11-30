@@ -1,51 +1,20 @@
-import { Controller, Get } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, Post } from '@nestjs/common';
 import { LookupsService } from './lookups.service';
+import { CreateCropDto } from './dto/create-crop.dto';
 
-@ApiTags('Lookups')
-@Controller('lookups')
+@Controller('lookups') // or whatever route prefix your controller already uses
 export class LookupsController {
-  constructor(private lookupsService: LookupsService) {}
+  constructor(private readonly lookupsService: LookupsService) {}
 
   @Get('crops')
-  @ApiOperation({ summary: 'List all available crops' })
   getCrops() {
     return this.lookupsService.getCrops();
   }
 
-  @Get('units')
-  @ApiOperation({ summary: 'List all measurement units' })
-  getUnits() {
-    return this.lookupsService.getUnits();
+  @Post('crops')
+  createCrop(@Body() dto: CreateCropDto) {
+    return this.lookupsService.createCrop(dto);
   }
 
-  @Get('roles')
-  @ApiOperation({ summary: 'List all user roles' })
-  getRoles() {
-    return this.lookupsService.getRoles();
-  }
-
-  @Get('harvest-statuses')
-  @ApiOperation({ summary: 'List all harvest statuses' })
-  getHarvestStatuses() {
-    return this.lookupsService.getHarvestStatuses();
-  }
-
-  @Get('pre-order-statuses')
-  @ApiOperation({ summary: 'List all pre-order statuses' })
-  getPreOrderStatuses() {
-    return this.lookupsService.getPreOrderStatuses();
-  }
-
-  @Get('payment-methods')
-  @ApiOperation({ summary: 'List all payment methods' })
-  getPaymentMethods() {
-    return this.lookupsService.getPaymentMethods();
-  }
-
-  @Get('payment-statuses')
-  @ApiOperation({ summary: 'List all payment statuses' })
-  getPaymentStatuses() {
-    return this.lookupsService.getPaymentStatuses();
-  }
+  // ...keep your existing @Get() routes below
 }
