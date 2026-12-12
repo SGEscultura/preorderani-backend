@@ -18,15 +18,6 @@ export class CreatePaymentDto {
   @IsInt()
   payment_method_id: number;
 
-  @ApiPropertyOptional({
-    example: 1,
-    description: 'Defaults to first/initial payment status if omitted',
-  })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  payment_status_id?: number;
-
   @ApiPropertyOptional({ example: 'GCASH-REF-987654321' })
   @IsOptional()
   @IsString()

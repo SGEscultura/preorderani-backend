@@ -59,6 +59,14 @@ export class PaymentsService {
     },
   };
 
+  // Allowed payment status changes (same as the documentation)
+  private readonly allowedPaymentTransitions: Record<string, string[]> = {
+    PENDING: ['PAID', 'FAILED'],
+    PAID: ['REFUNDED'],
+    FAILED: [],
+    REFUNDED: [],
+  };
+
   private generateInvoiceNumber(paymentId: number): string {
     const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const paddedId = String(paymentId).padStart(5, '0');
@@ -107,31 +115,23 @@ export class PaymentsService {
       throw new BadRequestException('Invalid payment_method_id');
     }
 
-    let statusRecord;
-    if (dto.payment_status_id !== undefined) {
-      statusRecord = await this.prisma.payment_statuses.findUnique({
-        where: { payment_status_id: dto.payment_status_id },
-      });
-      if (!statusRecord) {
-        throw new BadRequestException('Invalid payment_status_id');
-      }
-    } else {
-      statusRecord = await this.prisma.payment_statuses.findFirst({
-        orderBy: { payment_status_id: 'asc' },
-      });
-      if (!statusRecord) {
-        throw new BadRequestException('No payment statuses configured');
-      }
+    // A new payment always starts as PENDING. Only the farmer can change it.
+    const statusRecord = await this.prisma.payment_statuses.findFirst({
+      where: {
+        payment_status_name: { equals: 'PENDING', mode: 'insensitive' },
+      },
+    });
+    if (!statusRecord) {
+      throw new BadRequestException('PENDING payment status is not seeded');
     }
 
     const totalAmount =
       Number(preOrder.pre_order_quantity) *
       Number(preOrder.harvest.harvest_price_per_unit);
     const downpaymentAmount = Number((totalAmount * 0.5).toFixed(2));
-    const remainingBalance = Number((totalAmount - downpaymentAmount).toFixed(2));
-
-    const isPaid =
-      statusRecord.payment_status_name.toUpperCase() === 'PAID';
+    const remainingBalance = Number(
+      (totalAmount - downpaymentAmount).toFixed(2),
+    );
 
     return this.prisma.$transaction(async (tx) => {
       const payment = await tx.payments.create({
@@ -141,7 +141,7 @@ export class PaymentsService {
           payment_status_id: statusRecord.payment_status_id,
           payment_amount: downpaymentAmount.toFixed(2),
           payment_reference: dto.payment_reference?.trim(),
-          paid_at: isPaid ? new Date() : null,
+          paid_at: null,
         },
       });
 
@@ -238,11 +238,26 @@ export class PaymentsService {
   ) {
     const payment = await this.findOne(paymentId, user);
 
+    // Only the farmer who owns the harvest can change a payment status
+    if (payment.pre_order.harvest.farmer_id !== user.user_id) {
+      throw new ForbiddenException(
+        'Only the farmer of this harvest can change a payment status',
+      );
+    }
+
     const statusRecord = await this.prisma.payment_statuses.findUnique({
       where: { payment_status_id: dto.payment_status_id },
     });
     if (!statusRecord) {
       throw new BadRequestException('Invalid payment_status_id');
+    }
+
+    const from = payment.payment_status.payment_status_name.toUpperCase();
+    const to = statusRecord.payment_status_name.toUpperCase();
+    if (!(this.allowedPaymentTransitions[from] ?? []).includes(to)) {
+      throw new BadRequestException(
+        `Cannot change payment status from ${from} to ${to}`,
+      );
     }
 
     const methodId = dto.payment_method_id ?? payment.payment_method_id;
@@ -255,8 +270,7 @@ export class PaymentsService {
       }
     }
 
-    const isPaid =
-      statusRecord.payment_status_name.toUpperCase() === 'PAID';
+    const isPaid = to === 'PAID';
 
     return this.prisma.$transaction(async (tx) => {
       await tx.payments.update({
@@ -279,7 +293,7 @@ export class PaymentsService {
           changed_by: user.user_id,
           log_note:
             dto.log_note?.trim() ||
-            `Payment status updated to ${statusRecord.payment_status_name}`,
+            `Payment status changed from ${from} to ${to}`,
         },
       });
 

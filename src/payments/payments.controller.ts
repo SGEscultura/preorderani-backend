@@ -63,9 +63,10 @@ export class PaymentsController {
   }
 
   @Patch(':id/status')
+  @Roles('FARMER')
   @ApiOperation({
     summary:
-      'Update payment status/reference and append an entry to payment_logs',
+      'Update payment status (FARMER of the harvest only) and append an entry to payment_logs',
   })
   updateStatus(
     @Param('id', ParseIntPipe) id: number,

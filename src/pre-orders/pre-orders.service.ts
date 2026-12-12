@@ -10,6 +10,21 @@ import { CreatePreOrderDto } from './dto/create-pre-order.dto';
 import { UpdatePreOrderDto } from './dto/update-pre-order.dto';
 import { ActiveUser } from '../harvests/harvests.service';
 
+// Pre-orders that still reserve harvest quantity
+const ACTIVE_STATUSES = ['PENDING', 'CONFIRMED'];
+// Harvests that accept new pre-orders
+const OPEN_HARVEST_STATUSES = ['UPCOMING', 'READY'];
+
+// Allowed status changes (same as the documentation)
+const CONSUMER_TRANSITIONS: Record<string, string[]> = {
+  PENDING: ['CANCELLED'],
+  CONFIRMED: ['CANCELLED'],
+};
+const FARMER_TRANSITIONS: Record<string, string[]> = {
+  PENDING: ['CONFIRMED', 'CANCELLED'],
+  CONFIRMED: ['COMPLETED'],
+};
+
 @Injectable()
 export class PreOrdersService {
   constructor(private prisma: PrismaService) {}
@@ -49,9 +64,43 @@ export class PreOrdersService {
     },
   };
 
+  private async statusByName(name: string) {
+    const status = await this.prisma.pre_order_statuses.findFirst({
+      where: {
+        pre_order_status_name: { equals: name, mode: 'insensitive' },
+      },
+    });
+    if (!status) {
+      throw new BadRequestException(`${name} pre-order status is not seeded`);
+    }
+    return status;
+  }
+
+  // Quantity already reserved by PENDING + CONFIRMED pre-orders on a harvest
+  private async reservedQuantity(
+    client: { pre_orders: PrismaService['pre_orders'] },
+    harvestId: number,
+    excludePreOrderId?: number,
+  ) {
+    const result = await client.pre_orders.aggregate({
+      _sum: { pre_order_quantity: true },
+      where: {
+        harvest_id: harvestId,
+        ...(excludePreOrderId !== undefined && {
+          pre_order_id: { not: excludePreOrderId },
+        }),
+        pre_order_status: {
+          pre_order_status_name: { in: ACTIVE_STATUSES },
+        },
+      },
+    });
+    return Number(result._sum.pre_order_quantity ?? 0);
+  }
+
   async create(consumerId: number, dto: CreatePreOrderDto) {
     const harvest = await this.prisma.harvests.findUnique({
       where: { harvest_id: dto.harvest_id },
+      include: { harvest_status: true },
     });
 
     if (!harvest) {
@@ -62,67 +111,56 @@ export class PreOrdersService {
       throw new BadRequestException('You cannot pre-order your own harvest');
     }
 
-    // Prevent duplicate active pre-order by the same consumer on the same harvest
-    const existingActiveOrder = await this.prisma.pre_orders.findFirst({
-      where: {
-        harvest_id: dto.harvest_id,
-        consumer_id: consumerId,
-        pre_order_status: {
-          pre_order_status_name: {
-            notIn: [
-              'CANCELLED',
-              'Cancelled',
-              'cancelled',
-              'CANCELED',
-              'Canceled',
-              'canceled',
-              'COMPLETED',
-              'Completed',
-              'completed',
-            ],
+    if (
+      !OPEN_HARVEST_STATUSES.includes(
+        harvest.harvest_status.harvest_status_name.toUpperCase(),
+      )
+    ) {
+      throw new BadRequestException(
+        'This harvest is no longer accepting pre-orders',
+      );
+    }
+
+    // A new pre-order always starts as PENDING
+    const pendingStatus = await this.statusByName('PENDING');
+
+    return this.prisma.$transaction(async (tx) => {
+      // Lock the harvest row so two simultaneous pre-orders cannot overbook it
+      await tx.$queryRaw`SELECT harvest_id FROM harvests WHERE harvest_id = ${dto.harvest_id} FOR UPDATE`;
+
+      // Prevent duplicate active pre-order by the same consumer on the same harvest
+      const existingActiveOrder = await tx.pre_orders.findFirst({
+        where: {
+          harvest_id: dto.harvest_id,
+          consumer_id: consumerId,
+          pre_order_status: {
+            pre_order_status_name: { in: ACTIVE_STATUSES },
           },
         },
-      },
-    });
-
-    if (existingActiveOrder) {
-      throw new ConflictException(
-        `You already have an active pre-order (#${existingActiveOrder.pre_order_id}) for this harvest`,
-      );
-    }
-
-    if (Number(dto.pre_order_quantity) > Number(harvest.harvest_quantity)) {
-      throw new BadRequestException(
-        `Requested quantity (${dto.pre_order_quantity}) exceeds available harvest quantity (${harvest.harvest_quantity})`,
-      );
-    }
-
-    let statusId = dto.pre_order_status_id;
-    if (statusId !== undefined) {
-      const status = await this.prisma.pre_order_statuses.findUnique({
-        where: { pre_order_status_id: statusId },
       });
-      if (!status) {
-        throw new BadRequestException('Invalid pre_order_status_id');
+      if (existingActiveOrder) {
+        throw new ConflictException(
+          `You already have an active pre-order (#${existingActiveOrder.pre_order_id}) for this harvest`,
+        );
       }
-    } else {
-      const defaultStatus = await this.prisma.pre_order_statuses.findFirst({
-        orderBy: { pre_order_status_id: 'asc' },
-      });
-      if (!defaultStatus) {
-        throw new BadRequestException('No pre-order statuses configured');
-      }
-      statusId = defaultStatus.pre_order_status_id;
-    }
 
-    return this.prisma.pre_orders.create({
-      data: {
-        harvest_id: dto.harvest_id,
-        consumer_id: consumerId,
-        pre_order_status_id: statusId,
-        pre_order_quantity: dto.pre_order_quantity,
-      },
-      include: this.preOrderInclude,
+      const reserved = await this.reservedQuantity(tx, dto.harvest_id);
+      const remaining = Number(
+        (Number(harvest.harvest_quantity) - reserved).toFixed(2),
+      );
+      if (Number(dto.pre_order_quantity) > remaining) {
+        throw new BadRequestException(`Only ${remaining} left for this harvest`);
+      }
+
+      return tx.pre_orders.create({
+        data: {
+          harvest_id: dto.harvest_id,
+          consumer_id: consumerId,
+          pre_order_status_id: pendingStatus.pre_order_status_id,
+          pre_order_quantity: dto.pre_order_quantity,
+        },
+        include: this.preOrderInclude,
+      });
     });
   }
 
@@ -174,47 +212,92 @@ export class PreOrdersService {
     const isConsumerOwner = preOrder.consumer_id === user.user_id;
     const isHarvestFarmer = preOrder.harvest.farmer_id === user.user_id;
 
+    if (
+      dto.pre_order_quantity === undefined &&
+      dto.pre_order_status_id === undefined
+    ) {
+      throw new BadRequestException('Nothing to update');
+    }
+
+    const current = preOrder.pre_order_status.pre_order_status_name.toUpperCase();
+
+    // ----- status change -----
+    if (dto.pre_order_status_id !== undefined) {
+      const target = await this.prisma.pre_order_statuses.findUnique({
+        where: { pre_order_status_id: dto.pre_order_status_id },
+      });
+      if (!target) {
+        throw new BadRequestException('Invalid pre_order_status_id');
+      }
+
+      const to = target.pre_order_status_name.toUpperCase();
+      const allowed = isHarvestFarmer
+        ? FARMER_TRANSITIONS
+        : CONSUMER_TRANSITIONS;
+
+      if (!(allowed[current] ?? []).includes(to)) {
+        throw new BadRequestException(
+          `Cannot change pre-order status from ${current} to ${to}`,
+        );
+      }
+
+      if (isConsumerOwner && to === 'CANCELLED' && preOrder.payment) {
+        throw new BadRequestException(
+          'This pre-order already has a payment, so it cannot be cancelled here',
+        );
+      }
+    }
+
+    // ----- quantity change -----
     if (dto.pre_order_quantity !== undefined) {
       if (!isConsumerOwner) {
         throw new ForbiddenException(
           'Only the consumer who placed the pre-order can change its quantity',
         );
       }
-      if (
-        Number(dto.pre_order_quantity) >
-        Number(preOrder.harvest.harvest_quantity)
-      ) {
+      if (!ACTIVE_STATUSES.includes(current)) {
         throw new BadRequestException(
-          `Requested quantity (${dto.pre_order_quantity}) exceeds available harvest quantity (${preOrder.harvest.harvest_quantity})`,
+          'Only PENDING or CONFIRMED pre-orders can be changed',
+        );
+      }
+      if (preOrder.payment) {
+        throw new BadRequestException(
+          'Quantity cannot be changed once a payment exists',
         );
       }
     }
 
-    if (dto.pre_order_status_id !== undefined) {
-      if (!isConsumerOwner && !isHarvestFarmer) {
-        throw new ForbiddenException(
-          'You cannot update the status of this pre-order',
+    return this.prisma.$transaction(async (tx) => {
+      if (dto.pre_order_quantity !== undefined) {
+        await tx.$queryRaw`SELECT harvest_id FROM harvests WHERE harvest_id = ${preOrder.harvest_id} FOR UPDATE`;
+
+        const reserved = await this.reservedQuantity(
+          tx,
+          preOrder.harvest_id,
+          preOrderId,
         );
+        const remaining = Number(
+          (Number(preOrder.harvest.harvest_quantity) - reserved).toFixed(2),
+        );
+        if (Number(dto.pre_order_quantity) > remaining) {
+          throw new BadRequestException(
+            `Only ${remaining} left for this harvest`,
+          );
+        }
       }
-      const status = await this.prisma.pre_order_statuses.findUnique({
-        where: { pre_order_status_id: dto.pre_order_status_id },
+
+      return tx.pre_orders.update({
+        where: { pre_order_id: preOrderId },
+        data: {
+          ...(dto.pre_order_quantity !== undefined && {
+            pre_order_quantity: dto.pre_order_quantity,
+          }),
+          ...(dto.pre_order_status_id !== undefined && {
+            pre_order_status_id: dto.pre_order_status_id,
+          }),
+        },
+        include: this.preOrderInclude,
       });
-      if (!status) {
-        throw new BadRequestException('Invalid pre_order_status_id');
-      }
-    }
-
-    return this.prisma.pre_orders.update({
-      where: { pre_order_id: preOrderId },
-      data: {
-        ...(dto.pre_order_quantity !== undefined && {
-          pre_order_quantity: dto.pre_order_quantity,
-        }),
-        ...(dto.pre_order_status_id !== undefined && {
-          pre_order_status_id: dto.pre_order_status_id,
-        }),
-      },
-      include: this.preOrderInclude,
     });
   }
 
@@ -223,6 +306,21 @@ export class PreOrdersService {
 
     if (preOrder.consumer_id !== user.user_id) {
       throw new ForbiddenException('You can only delete your own pre-orders');
+    }
+
+    if (preOrder.payment) {
+      throw new ConflictException(
+        'This pre-order already has a payment and cannot be deleted. Cancel it instead.',
+      );
+    }
+
+    const reviewCount = await this.prisma.reviews.count({
+      where: { pre_order_id: preOrderId },
+    });
+    if (reviewCount > 0) {
+      throw new ConflictException(
+        'This pre-order has a review and cannot be deleted.',
+      );
     }
 
     await this.prisma.pre_orders.delete({

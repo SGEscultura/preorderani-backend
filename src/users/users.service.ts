@@ -58,14 +58,13 @@ export class UsersService {
     });
   }
 
+  // Public profile: no email, phone, location or password
   async getPublicProfile(userId: number) {
     const user = await this.prisma.users.findUnique({
       where: { user_id: userId },
       select: {
         user_id: true,
         user_name: true,
-        user_location: true,
-        user_phone: true,
         farming_experience: true,
         about_farm: true,
         created_at: true,
