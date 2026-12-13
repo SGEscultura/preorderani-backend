@@ -24,8 +24,6 @@ export interface HarvestFilters {
 
 // Pre-orders that still reserve harvest quantity
 const ACTIVE_PRE_ORDER_STATUSES = ['PENDING', 'CONFIRMED'];
-// Harvests that consumers can see and order from
-const OPEN_HARVEST_STATUSES = ['UPCOMING', 'READY'];
 // Allowed harvest status changes (same as the documentation)
 const HARVEST_TRANSITIONS: Record<string, string[]> = {
   UPCOMING: ['READY', 'CANCELLED'],
@@ -198,9 +196,6 @@ export class HarvestsService {
   async findAll(filters: HarvestFilters = {}) {
     const harvests = await this.prisma.harvests.findMany({
       where: {
-        harvest_status: {
-          harvest_status_name: { in: OPEN_HARVEST_STATUSES },
-        },
         ...(filters.crop_id !== undefined && { crop_id: filters.crop_id }),
         ...(filters.location?.trim() && {
           harvest_location: {
