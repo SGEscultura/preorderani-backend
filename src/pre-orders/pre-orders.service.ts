@@ -15,14 +15,14 @@ const ACTIVE_STATUSES = ['PENDING', 'CONFIRMED'];
 // Harvests that accept new pre-orders
 const OPEN_HARVEST_STATUSES = ['UPCOMING', 'READY'];
 
-// Allowed status changes (same as the documentation)
+// Allowed status changes
 const CONSUMER_TRANSITIONS: Record<string, string[]> = {
   PENDING: ['CANCELLED'],
   CONFIRMED: ['CANCELLED'],
 };
 const FARMER_TRANSITIONS: Record<string, string[]> = {
   PENDING: ['CONFIRMED', 'CANCELLED'],
-  CONFIRMED: ['COMPLETED'],
+  CONFIRMED: ['COMPLETED', 'CANCELLED'],
 };
 
 @Injectable()
@@ -241,10 +241,19 @@ export class PreOrdersService {
         );
       }
 
-      if (isConsumerOwner && to === 'CANCELLED' && preOrder.payment) {
-        throw new BadRequestException(
-          'This pre-order already has a payment, so it cannot be cancelled here',
-        );
+      if (to === 'CANCELLED' && preOrder.payment) {
+        const paymentStatus =
+          preOrder.payment.payment_status.payment_status_name.toUpperCase();
+        if (paymentStatus === 'PAID') {
+          throw new BadRequestException(
+            'This pre-order has a PAID payment; refund the payment before cancelling',
+          );
+        }
+        if (isConsumerOwner) {
+          throw new BadRequestException(
+            'This pre-order already has a payment, so it cannot be cancelled here',
+          );
+        }
       }
     }
 
